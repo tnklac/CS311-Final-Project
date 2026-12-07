@@ -61,16 +61,10 @@ for another interrupt after resuming. On completion, the reply is in
 
 ## Memory
 
-`open_orchestrator()` stores conversation history, pending replies, and saved
-places in `data/assistant.sqlite3` by default. Pass `database_path` to use a
-different persistent file. Keep the graph open for the lifetime of the app and
-process one invocation at a time per thread. After a restart, open the same
-database and reuse the same `thread_id` to continue a conversation. For tests,
-`build_orchestrator()` can still use an in-memory checkpointer.
-
-Saved places are shared across conversations. Use “Remember my office address
-is 12 Main Street” to save it, “What is my saved office address?” to look it up,
-or “Book a ride to my office” to use it in a task. Saving an existing name
-updates its address. Using a one-time address in a task does not save it as a
-named place. If a named place is missing, the graph asks for an address before
-calling an agent.
+`open_orchestrator()` stores conversation history and any pending clarification
+or confirmation in `data/assistant.sqlite3` by default. Pass `database_path`
+to use a different persistent file. Keep the graph open for the lifetime of
+the app and process one invocation at a time per thread. After a restart,
+open the same database and reuse the same `thread_id` to continue a
+conversation. For tests, `build_orchestrator()` can still use an in-memory
+checkpointer.

@@ -48,66 +48,9 @@ class MemoryTests(IsolatedAsyncioTestCase):
             self.assertEqual(state["messages"][-1].content, "Task completed.")
         self.assertEqual(self.calls, [request])
 
-    async def test_new_conversation_uses_updated_place_after_reopening(self):
-        save_config = {"configurable": {"thread_id": "save-place"}}
-        async with self.graph_with(
-            Plan(kind="save_place", place_name="Office", address="12 Main Street"),
-            Plan(kind="save_place", place_name="office", address="25 Oak Street"),
-        ) as graph:
-            state = await graph.ainvoke(
-                {"messages": [("user", "Remember my office address is 12 Main Street.")]}, save_config
-            )
-            self.assertEqual(state["messages"][-1].content, "Saved Office as 12 Main Street.")
-            await graph.ainvoke(
-                {"messages": [("user", "Update my office address to 25 Oak Street.")]}, save_config
-            )
-
-        ride = Task(domain="uber", instruction="Book a ride to {{place:office}}.", access="write")
-        new_config = {"configurable": {"thread_id": "new-chat"}}
-        async with self.graph_with(
-            Plan(kind="get_place", place_name="OFFICE"),
-            Plan(kind="tasks", tasks=[ride]),
-        ) as graph:
-            state = await graph.ainvoke(
-                {"messages": [("user", "Where is my saved office?")]}, new_config
-            )
-            self.assertEqual(
-                state["messages"][-1].content, "The saved address for OFFICE is 25 Oak Street."
-            )
-            state = await graph.ainvoke(
-                {"messages": [("user", "Book a ride to my office.")]}, new_config
-            )
-            self.assertIn(
-                "Book a ride to 25 Oak Street.", state["__interrupt__"][0].value["message"]
-            )
-            self.assertEqual(self.calls, [])
-            await graph.ainvoke(Command(resume=True), new_config)
-        self.assertEqual(self.calls, ["Book a ride to 25 Oak Street."])
-
-    async def test_missing_place_prompts_without_saving_the_one_time_address(self):
-        named_ride = Task(
-            domain="uber", instruction="Look up rides to {{place:office}}.", access="read"
-        )
-        one_time_ride = Task(
-            domain="uber", instruction="Look up rides to 12 Main Street.", access="read"
-        )
-        config = {"configurable": {"thread_id": "ride"}}
-        async with self.graph_with(
-            Plan(kind="tasks", tasks=[named_ride]),
-            Plan(kind="tasks", tasks=[one_time_ride]),
-            Plan(kind="get_place", place_name="office"),
-        ) as graph:
-            state = await graph.ainvoke(
-                {"messages": [("user", "Look up rides to my office.")]}, config
-            )
-            self.assertEqual(
-                state["__interrupt__"][0].value,
-                {"kind": "clarification", "message": "What address should I use for office?"},
-            )
-            self.assertEqual(self.calls, [])
-            await graph.ainvoke(Command(resume="12 Main Street"), config)
-            state = await graph.ainvoke(
-                {"messages": [("user", "Where is my saved office?")]}, config
-            )
-            self.assertEqual(state["messages"][-1].content, "No address is saved for office.")
-        self.assertEqual(self.calls, ["Look up rides to 12 Main Street."])
+        async with self.graph_with() as graph:
+            saved = await graph.aget_state(config)
+            self.assertEqual(saved.values["messages"][-1].content, "Task completed.")
+            other_config = {"configurable": {"thread_id": "other"}}
+            other = await graph.aget_state(other_config)
+            self.assertEqual(other.values, {})
