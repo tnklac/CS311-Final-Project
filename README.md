@@ -28,17 +28,18 @@ displayed messages.
 ```python
 from langgraph.types import Command
 
-from backend.orchestrator import build_orchestrator, gemini_planner
+from backend.orchestrator import gemini_planner, open_orchestrator
 
 # Supply the three async domain adapters when wiring the app.
-graph = build_orchestrator(
-    planner=gemini_planner(model_id), home=home, google=google, uber=uber
-)
 config = {"configurable": {"thread_id": conversation_id}}
-state = await graph.ainvoke(
-    {"messages": [("user", "Check today's calendar, then turn off the living room lights")]},
-    config,
-)
+async with open_orchestrator(
+    planner=gemini_planner(model_id), home=home, google=google, uber=uber
+) as graph:
+    state = await graph.ainvoke(
+        {"messages": [("user", "Check today's calendar, then turn off the living room lights")]},
+        config,
+    )
+    # Keep the graph open while handling turns and resuming interruptions.
 ```
 
 Each adapter implements `async (task, previous_results) -> TaskResult`. It
@@ -58,7 +59,18 @@ for another interrupt after resuming. On completion, the reply is in
 `state["messages"][-1].content`. For progress, stream node updates with
 `graph.astream(..., stream_mode="updates")` instead of calling `ainvoke`.
 
-Reuse the graph instance and `thread_id` for subsequent turns in the same
-conversation, and process one invocation at a time per thread. The default
-checkpointer keeps history and pending replies in process memory. Supply a
-persistent `checkpointer` to keep them across restarts.
+## Memory
+
+`open_orchestrator()` stores conversation history, pending replies, and saved
+places in `data/assistant.sqlite3` by default. Pass `database_path` to use a
+different persistent file. Keep the graph open for the lifetime of the app and
+process one invocation at a time per thread. After a restart, open the same
+database and reuse the same `thread_id` to continue a conversation. For tests,
+`build_orchestrator()` can still use an in-memory checkpointer.
+
+Saved places are shared across conversations. Use “Remember my office address
+is 12 Main Street” to save it, “What is my saved office address?” to look it up,
+or “Book a ride to my office” to use it in a task. Saving an existing name
+updates its address. Using a one-time address in a task does not save it as a
+named place. If a named place is missing, the graph asks for an address before
+calling an agent.

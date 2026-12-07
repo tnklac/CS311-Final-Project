@@ -8,9 +8,11 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "aiosqlite>=0.22,<1",
     "langchain-core>=1.2,<2",
     "langchain-google-genai>=4,<5",
     "langgraph>=1,<2",
+    "langgraph-checkpoint-sqlite>=3.1,<5",
     "pydantic>=2.12,<3",
 ]
 
