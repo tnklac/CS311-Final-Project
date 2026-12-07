@@ -1,4 +1,4 @@
-# Vietnamese Personal Assistant
+# Personal Assistant
 
 ## Directory Structure
 
@@ -17,3 +17,48 @@
 │   └── reports/                   # Evaluation results and reports
 └── deploy/                        # Deployment configuration
 ```
+
+## Orchestrator
+
+Run `uv sync` from the repository root. Set `GOOGLE_API_KEY` for Gemini and
+pass an available Gemini model ID to `gemini_planner`.
+The orchestrator uses English for commands, clarification replies, and all
+displayed messages.
+
+```python
+from langgraph.types import Command
+
+from backend.orchestrator import build_orchestrator, gemini_planner
+
+# Supply the three async domain adapters when wiring the app.
+graph = build_orchestrator(
+    planner=gemini_planner(model_id), home=home, google=google, uber=uber
+)
+config = {"configurable": {"thread_id": conversation_id}}
+state = await graph.ainvoke(
+    {"messages": [("user", "Check today's calendar, then turn off the living room lights")]},
+    config,
+)
+```
+
+Each adapter implements `async (task, previous_results) -> TaskResult`. It
+receives a `Task` with `domain`, `instruction`, and `access`. An adapter may
+read earlier results from the same request, and must limit `read` tasks to
+read-only tools. Return `{"ok": True, "message": "..."}` on success or
+`{"ok": False, "message": "..."}` for a domain failure. Write both messages in
+English because the orchestrator displays them directly. The graph runs tasks
+in order and stops at the first failure. The actual MCP adapters live under
+`backend/agents/` and still need to be wired in.
+
+If `state.get("__interrupt__")` is present, show the `message` in the first
+interrupt's `.value`. Resume with `await graph.ainvoke(Command(resume=answer),
+config)` using the same config. The answer is English text for `clarification` and a
+boolean for `confirmation` (`True` runs the plan, `False` cancels it). Check
+for another interrupt after resuming. On completion, the reply is in
+`state["messages"][-1].content`. For progress, stream node updates with
+`graph.astream(..., stream_mode="updates")` instead of calling `ainvoke`.
+
+Reuse the graph instance and `thread_id` for subsequent turns in the same
+conversation, and process one invocation at a time per thread. The default
+checkpointer keeps history and pending replies in process memory. Supply a
+persistent `checkpointer` to keep them across restarts.
