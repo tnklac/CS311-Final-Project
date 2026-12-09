@@ -7,7 +7,7 @@ from langchain_core.runnables import RunnableLambda
 from langgraph.types import Command
 
 from backend.memory.context import PLANNER_TOKEN_BUDGET
-from backend.orchestrator import Plan, Task, open_orchestrator
+from backend.orchestrator import Plan, ResultCondition, ResultReference, Task, open_orchestrator
 
 
 class MemoryTests(IsolatedAsyncioTestCase):
@@ -17,7 +17,7 @@ class MemoryTests(IsolatedAsyncioTestCase):
         self.calls = []
         self.planner_inputs = []
 
-    def graph_with(self, *plans):
+    def graph_with(self, *plans, agent_data=None):
         decisions = iter(plans)
 
         async def planner(messages):
@@ -26,7 +26,7 @@ class MemoryTests(IsolatedAsyncioTestCase):
 
         async def agent(task, previous_results):
             self.calls.append(task.instruction)
-            return {"ok": True, "message": "Task completed."}
+            return {"ok": True, "message": "Task completed.", "data": agent_data or {}}
 
         return open_orchestrator(
             planner=RunnableLambda(planner),
@@ -105,3 +105,28 @@ class MemoryTests(IsolatedAsyncioTestCase):
         ])
         self.assertEqual(state["messages"][-1].content, "Task completed.")
         self.assertEqual(self.calls, [task.instruction])
+
+    async def test_confirmed_conditional_write_can_be_skipped_after_reopening(self):
+        check = Task(id="check", domain="home", instruction="Check the light", access="read")
+        turn_off = Task(
+            domain="home",
+            instruction="Turn off the light",
+            access="write",
+            condition=ResultCondition(
+                source=ResultReference(task_id="check", field="on"), equals=True
+            ),
+        )
+        config = {"configurable": {"thread_id": "conditional-write"}}
+        request = {"messages": [("user", "If the light is on, turn it off.")]}
+
+        async with self.graph_with(Plan(kind="tasks", tasks=[check, turn_off])) as graph:
+            state = await graph.ainvoke(request, config)
+            self.assertEqual(state["__interrupt__"][0].value["kind"], "confirmation")
+            self.assertEqual(self.calls, [])
+
+        async with self.graph_with(agent_data={"on": False}) as graph:
+            state = await graph.ainvoke(Command(resume=True), config)
+            self.assertEqual(
+                state["results"], [{"ok": True, "message": "Task completed.", "data": {"on": False}}]
+            )
+        self.assertEqual(self.calls, ["Check the light"])

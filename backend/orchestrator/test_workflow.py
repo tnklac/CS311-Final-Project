@@ -2,16 +2,25 @@ from unittest import IsolatedAsyncioTestCase
 
 from langchain_core.runnables import RunnableLambda
 from langgraph.types import Command
+from pydantic import ValidationError
 
-from backend.orchestrator import Plan, Task, build_orchestrator
+from backend.orchestrator import (
+    InputBinding,
+    Plan,
+    ResultCondition,
+    ResultReference,
+    Task,
+    build_orchestrator,
+)
 
 
 class WorkflowTests(IsolatedAsyncioTestCase):
     config = {"configurable": {"thread_id": "test"}}
 
-    def graph_with(self, *plans, failing_domain=None):
+    def graph_with(self, *plans, failing_domain=None, calendar_data=None):
         self.calls = []
         self.planner_inputs = []
+        self.task_inputs = []
         decisions = iter(plans)
 
         async def planner(messages):
@@ -22,7 +31,11 @@ class WorkflowTests(IsolatedAsyncioTestCase):
             async def run(task, previous_results):
                 self.assertEqual(task.domain, domain)
                 self.calls.append((domain, len(previous_results)))
-                return {"ok": domain != failing_domain, "message": f"Result from {domain}"}
+                self.task_inputs.append(task.inputs)
+                result = {"ok": domain != failing_domain, "message": f"Result from {domain}"}
+                if domain == "google" and calendar_data is not None:
+                    result["data"] = calendar_data
+                return result
 
             return run
 
@@ -112,3 +125,72 @@ class WorkflowTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.calls, [("google", 0), ("home", 1)])
         self.assertIn("The remaining steps were skipped.", state["messages"][-1].content)
+
+    def meeting_tasks(self):
+        return [
+            Task(id="meeting", domain="google", instruction="Find the next meeting", access="read"),
+            Task(
+                id="ride",
+                domain="uber",
+                instruction="Look up rides to the meeting",
+                access="read",
+                inputs_from=[
+                    InputBinding(name="destination", source=ResultReference(task_id="meeting", field="address"))
+                ],
+            ),
+        ]
+
+    async def test_resolves_inputs_from_an_earlier_result(self):
+        plan = Plan(kind="tasks", tasks=self.meeting_tasks())
+        graph = self.graph_with(plan, calendar_data={"address": "12 Main Street"})
+        await graph.ainvoke({"messages": [("user", "Find rides to my next meeting.")]}, self.config)
+        self.assertEqual(self.calls, [("google", 0), ("uber", 1)])
+        self.assertEqual(self.task_inputs[-1], {"destination": "12 Main Street"})
+
+    async def test_branches_on_calendar_data(self):
+        meeting, ride = self.meeting_tasks()
+        meeting_type = ResultReference(task_id="meeting", field="meeting_type")
+        ride.condition = ResultCondition(source=meeting_type, equals="in_person")
+        link = Task(
+            domain="reply",
+            instruction="Here is your meeting link: $meeting_url",
+            access="read",
+            condition=ResultCondition(source=meeting_type, equals="online"),
+            inputs_from=[
+                InputBinding(name="meeting_url", source=ResultReference(task_id="meeting", field="meeting_url"))
+            ],
+        )
+        plan = Plan(kind="tasks", tasks=[meeting, ride, link])
+        text = "Look up a ride for an in-person meeting or show the online link."
+        request = {"messages": [("user", text)]}
+
+        graph = self.graph_with(
+            plan, calendar_data={"meeting_type": "online", "meeting_url": "https://example.com/room"}
+        )
+        state = await graph.ainvoke(request, self.config)
+        self.assertEqual(self.calls, [("google", 0)])
+        self.assertIn(
+            "Here is your meeting link: https://example.com/room", state["messages"][-1].content
+        )
+
+        graph = self.graph_with(
+            plan, calendar_data={"meeting_type": "in_person", "address": "12 Main Street"}
+        )
+        state = await graph.ainvoke(request, self.config)
+        self.assertEqual(self.calls, [("google", 0), ("uber", 1)])
+        self.assertEqual(self.task_inputs[-1], {"destination": "12 Main Street"})
+        self.assertEqual(state["messages"][-1].content, "Result from google\nResult from uber")
+
+    async def test_missing_field_stops_before_dependent_agent(self):
+        plan = Plan(kind="tasks", tasks=self.meeting_tasks())
+        graph = self.graph_with(plan, calendar_data={})
+        state = await graph.ainvoke(
+            {"messages": [("user", "Find rides to my next meeting.")]}, self.config
+        )
+        self.assertEqual(self.calls, [("google", 0)])
+        self.assertIn("A required result field is missing: address.", state["messages"][-1].content)
+
+    def test_plan_rejects_forward_references(self):
+        meeting, ride = self.meeting_tasks()
+        with self.assertRaisesRegex(ValidationError, "Task meeting must appear before it is referenced"):
+            Plan(kind="tasks", tasks=[ride, meeting])
