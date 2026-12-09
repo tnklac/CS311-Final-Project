@@ -1,9 +1,9 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import Runnable
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -13,6 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, model_validator
 
+from backend.memory.context import build_planner_context
 from backend.memory.sqlite import open_conversation_history
 
 
@@ -50,11 +51,13 @@ class OrchestratorState(MessagesState):
     tasks: list[dict[str, str]]
     results: list[TaskResult]
     question: str
+    request_start_index: NotRequired[int]
 
 
 PLANNER_PROMPT = """You plan tasks for a personal assistant that receives requests in English.
 Read the current request and use the conversation history as context. Plan only
 for the current request and avoid repeating tasks from earlier turns.
+Treat clarification answers as part of the request they clarify.
 Split the request into tasks in the order the user specified or as required by
 task dependencies.
 - home: smart home devices via Home Assistant.
@@ -93,12 +96,17 @@ def build_orchestrator(
 ) -> CompiledStateGraph:
     agents = {"home": home, "google": google, "uber": uber}
 
+    def start_request(state: OrchestratorState) -> dict[str, int]:
+        return {"request_start_index": max(0, len(state["messages"]) - 1)}
+
     async def plan(state: OrchestratorState) -> Command[
         Literal["clarify", "confirm", "execute", "__end__"]
     ]:
-        decision: Plan = await planner.ainvoke(
-            [SystemMessage(content=PLANNER_PROMPT), *state["messages"]]
+        # Older checkpoints can resume a clarification without a saved request boundary.
+        context = build_planner_context(
+            PLANNER_PROMPT, state["messages"], state.get("request_start_index", 0)
         )
+        decision: Plan = await planner.ainvoke(context)
         update: dict[str, object] = {"tasks": [], "results": [], "question": ""}
         if decision.kind == "clarification":
             update["question"] = decision.message
@@ -156,11 +164,13 @@ def build_orchestrator(
 
     return (
         StateGraph(OrchestratorState, input_schema=MessagesState)
+        .add_node("start_request", start_request)
         .add_node("plan", plan)
         .add_node("clarify", clarify)
         .add_node("confirm", confirm)
         .add_node("execute", execute)
-        .add_edge(START, "plan")
+        .add_edge(START, "start_request")
+        .add_edge("start_request", "plan")
         .compile(checkpointer=checkpointer if checkpointer is not None else InMemorySaver())
     )
 
