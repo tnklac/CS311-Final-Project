@@ -34,13 +34,17 @@ async def run_example(model_id, home, google, uber):
 
 If the graph pauses, show the prompt and resume with
 `graph.ainvoke(Command(resume=answer), config)` using the same conversation
-configuration. Import `Command` from `langgraph.types`. Send text for a
-clarification and a boolean for a confirmation. After completion, read the
-reply from `state["messages"][-1].content`.
+configuration. Import `Command` from `langgraph.types` and send the user's
+clarification as text. Complete plans run immediately, including plans with
+state-changing tasks. After completion, read the reply from
+`state["messages"][-1].content`.
 
 The default database is `data/assistant.sqlite3`. After a restart, use the same
 database and conversation ID to continue. Pass `database_path` to choose
 another file.
+
+Conversations already paused at a confirmation in an older version can still
+resume with a boolean answer.
 
 To run the workflow tests with simulated adapters:
 

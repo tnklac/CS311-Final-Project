@@ -1,6 +1,6 @@
 # Episodic memory và schema SQLite
 
-Memory cho phép xem lại những gì đã diễn ra trong cuộc hội thoại và tiếp tục công việc đang chờ làm rõ hoặc xác nhận. `thread_id` xác định cuộc chat. Trong một cuộc chat, mốc của lệnh gốc giúp gom lệnh và các câu trả lời làm rõ vào cùng một yêu cầu.
+Memory cho phép xem lại những gì đã diễn ra trong cuộc hội thoại và tiếp tục công việc đang chờ làm rõ. `thread_id` xác định cuộc chat. Trong một cuộc chat, mốc của lệnh gốc giúp gom lệnh và các câu trả lời làm rõ vào cùng một yêu cầu.
 
 ## Thiết kế đang chạy
 
@@ -17,7 +17,7 @@ Memory cho phép xem lại những gì đã diễn ra trong cuộc hội thoại
 
 | Trường | Dữ liệu được lưu |
 | --- | --- |
-| `messages` | Toàn bộ các tin nhắn đã ghi, gồm lệnh, các lượt làm rõ, xác nhận hoặc hủy, và phản hồi cuối. |
+| `messages` | Toàn bộ các tin nhắn đã ghi, gồm lệnh, các lượt làm rõ và phản hồi cuối. |
 | `request_start_index` | Chỉ số trong `messages` nơi lệnh hiện tại bắt đầu. Ví dụ `2` là tin thứ ba. |
 | `tasks` | Kế hoạch hiện tại, gồm `domain`, `instruction` và `access` của mỗi tác vụ. |
 | `results` | Kết quả theo thứ tự của những bước đã chạy. |

@@ -140,7 +140,8 @@ an agent. Its instruction is the exact English response. Bind any values used
 by placeholders such as $meeting_url through inputs_from. Write $$ for a
 literal dollar sign.
 When essential information is missing, return kind=clarification, an empty task
-list, and a question in message.
+list, and a question in message. Complete plans run as soon as required details
+are available. Use clarification only to ask for missing information.
 For requests outside the three domains, return kind=reply, an empty task list,
 and a response in message.
 """
@@ -166,7 +167,7 @@ def build_orchestrator(
         return {"request_start_index": max(0, len(state["messages"]) - 1)}
 
     async def plan(state: OrchestratorState) -> Command[
-        Literal["clarify", "confirm", "execute", "__end__"]
+        Literal["clarify", "execute", "__end__"]
     ]:
         # Older checkpoints can resume a clarification without a saved request boundary.
         context = build_planner_context(
@@ -188,8 +189,7 @@ def build_orchestrator(
             return Command(update=update, goto=END)
 
         update["tasks"] = [task.model_dump() for task in decision.tasks]
-        needs_confirmation = any(task.access == "write" for task in decision.tasks)
-        return Command(update=update, goto="confirm" if needs_confirmation else "execute")
+        return Command(update=update, goto="execute")
 
     def clarify(state: OrchestratorState) -> Command[Literal["clarify", "plan"]]:
         question = state["question"]
@@ -204,6 +204,7 @@ def build_orchestrator(
         )
 
     def confirm(state: OrchestratorState) -> Command[Literal["confirm", "execute", "__end__"]]:
+        # Resume confirmation checkpoints created before complete plans ran automatically.
         steps = []
         for raw_task in state["tasks"]:
             task = Task.model_validate(raw_task)

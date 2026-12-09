@@ -70,7 +70,7 @@ class WorkflowTests(IsolatedAsyncioTestCase):
         )
         self.assertNotIn("__interrupt__", state)
 
-    async def test_clarification_then_confirmation(self):
+    async def test_write_plan_runs_after_clarification(self):
         graph = self.graph_with(
             Plan(kind="clarification", message="Where would you like to go?"),
             self.three_step_plan(access="write"),
@@ -80,38 +80,30 @@ class WorkflowTests(IsolatedAsyncioTestCase):
         clarification = state["__interrupt__"][0].value
         self.assertEqual(clarification["kind"], "clarification")
         self.assertEqual(clarification["message"], "Where would you like to go?")
+        self.assertEqual(self.calls, [])
+        state = await graph.ainvoke(Command(resume="  "), self.config)
+        self.assertEqual(state["__interrupt__"][0].value, clarification)
         state = await graph.ainvoke(Command(resume="The airport"), self.config)
         self.assertEqual(
             self.planner_inputs[-1][1:], [request, clarification["message"], "The airport"]
         )
-        confirmation = state["__interrupt__"][0].value
-        self.assertEqual(confirmation["kind"], "confirmation")
-        self.assertEqual(
-            confirmation["message"],
-            "Do you want to proceed with these steps?\n"
-            "- Check the calendar\n- Check the lights\n- Handle the ride",
-        )
-        state = await graph.ainvoke(Command(resume="yes"), self.config)
-        self.assertEqual(state["__interrupt__"][0].value["kind"], "confirmation")
-        self.assertEqual(self.calls, [])
-        await graph.ainvoke(Command(resume=True), self.config)
+        self.assertNotIn("__interrupt__", state)
         self.assertEqual(self.calls, [("google", 0), ("home", 1), ("uber", 2)])
 
-    async def test_rejection_and_thread_history(self):
+    async def test_write_plan_runs_immediately_and_keeps_thread_history(self):
         graph = self.graph_with(
             self.three_step_plan(access="write"),
-            Plan(kind="reply", message="The previous request was canceled."),
+            Plan(kind="reply", message="The previous request completed."),
             Plan(kind="reply", message="Hello."),
         )
         request = {"messages": [("user", "Book a ride")]}
-        await graph.ainvoke(request, self.config)
-        state = await graph.ainvoke(Command(resume=False), self.config)
-        self.assertEqual(state["messages"][-1].content, "The request was canceled.")
-        self.assertEqual(self.calls, [])
+        state = await graph.ainvoke(request, self.config)
+        self.assertNotIn("__interrupt__", state)
+        self.assertEqual(self.calls, [("google", 0), ("home", 1), ("uber", 2)])
 
         followup = {"messages": [("user", "What happened to my previous request?")]}
         state = await graph.ainvoke(followup, self.config)
-        self.assertEqual(state["messages"][-1].content, "The previous request was canceled.")
+        self.assertEqual(state["messages"][-1].content, "The previous request completed.")
         self.assertIn("Book a ride", self.planner_inputs[-1][1:])
         other_thread = {"configurable": {"thread_id": "other"}}
         await graph.ainvoke({"messages": [("user", "Hello")]}, other_thread)

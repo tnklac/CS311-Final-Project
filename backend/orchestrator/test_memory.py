@@ -36,25 +36,21 @@ class MemoryTests(IsolatedAsyncioTestCase):
             database_path=self.database,
         )
 
-    async def test_history_and_confirmation_survive_reopening(self):
+    async def test_completed_write_history_survives_reopening(self):
         config = {"configurable": {"thread_id": "lights"}}
         request = "Turn off the lights."
         plan = Plan(kind="tasks", tasks=[Task(domain="home", instruction=request, access="write")])
         async with self.graph_with(plan) as graph:
             state = await graph.ainvoke({"messages": [("user", request)]}, config)
-            self.assertEqual(state["__interrupt__"][0].value["kind"], "confirmation")
-        self.assertEqual(self.calls, [])
-
-        async with self.graph_with() as graph:
-            saved = await graph.aget_state(config)
-            self.assertEqual(saved.values["messages"][0].content, request)
-            state = await graph.ainvoke(Command(resume=True), config)
-            self.assertEqual(state["messages"][-1].content, "Task completed.")
+            self.assertNotIn("__interrupt__", state)
         self.assertEqual(self.calls, [request])
 
         async with self.graph_with() as graph:
             saved = await graph.aget_state(config)
-            self.assertEqual(saved.values["messages"][-1].content, "Task completed.")
+            self.assertEqual(
+                [message.content for message in saved.values["messages"]],
+                [request, "Task completed."],
+            )
             other_config = {"configurable": {"thread_id": "other"}}
             other = await graph.aget_state(other_config)
             self.assertEqual(other.values, {})
@@ -106,7 +102,7 @@ class MemoryTests(IsolatedAsyncioTestCase):
         self.assertEqual(state["messages"][-1].content, "Task completed.")
         self.assertEqual(self.calls, [task.instruction])
 
-    async def test_confirmed_conditional_write_can_be_skipped_after_reopening(self):
+    async def test_conditional_write_after_reopening_and_clarification(self):
         check = Task(id="check", domain="home", instruction="Check the light", access="read")
         turn_off = Task(
             domain="home",
@@ -116,17 +112,20 @@ class MemoryTests(IsolatedAsyncioTestCase):
                 source=ResultReference(task_id="check", field="on"), equals=True
             ),
         )
-        config = {"configurable": {"thread_id": "conditional-write"}}
-        request = {"messages": [("user", "If the light is on, turn it off.")]}
+        request = {"messages": [("user", "If a light is on, turn it off.")]}
+        plan = Plan(kind="tasks", tasks=[check, turn_off])
+        for is_on in (False, True):
+            with self.subTest(is_on=is_on):
+                self.calls.clear()
+                config = {"configurable": {"thread_id": f"conditional-write-{is_on}"}}
+                question = Plan(kind="clarification", message="Which light?")
+                async with self.graph_with(question) as graph:
+                    state = await graph.ainvoke(request, config)
+                    self.assertEqual(state["__interrupt__"][0].value["kind"], "clarification")
+                self.assertEqual(self.calls, [])
 
-        async with self.graph_with(Plan(kind="tasks", tasks=[check, turn_off])) as graph:
-            state = await graph.ainvoke(request, config)
-            self.assertEqual(state["__interrupt__"][0].value["kind"], "confirmation")
-            self.assertEqual(self.calls, [])
-
-        async with self.graph_with(agent_data={"on": False}) as graph:
-            state = await graph.ainvoke(Command(resume=True), config)
-            self.assertEqual(
-                state["results"], [{"ok": True, "message": "Task completed.", "data": {"on": False}}]
-            )
-        self.assertEqual(self.calls, ["Check the light"])
+                async with self.graph_with(plan, agent_data={"on": is_on}) as graph:
+                    state = await graph.ainvoke(Command(resume="The living room light"), config)
+                    self.assertNotIn("__interrupt__", state)
+                expected = [check.instruction, turn_off.instruction] if is_on else [check.instruction]
+                self.assertEqual(self.calls, expected)
