@@ -43,13 +43,20 @@ async with open_orchestrator(
 ```
 
 Each adapter implements `async (task, previous_results) -> TaskResult`. It
-receives a `Task` with `domain`, `instruction`, and `access`. An adapter may
-read earlier results from the same request, and must limit `read` tasks to
-read-only tools. Return `{"ok": True, "message": "..."}` on success or
-`{"ok": False, "message": "..."}` for a domain failure. Write both messages in
-English because the orchestrator displays them directly. The graph runs tasks
-in order and stops at the first failure. The actual MCP adapters live under
-`backend/agents/` and still need to be wired in.
+receives a `Task` with `domain`, `instruction`, `access`, and resolved
+`task.inputs`. It also receives the results of the earlier steps that ran.
+Limit `read` tasks to read-only tools. Return `ok` and an English `message`
+for display. Include optional JSON-compatible `data` when a later step uses
+structured fields. The actual MCP adapters live under `backend/agents/` and
+still need to be wired in.
+
+An `inputs_from` binding maps a named input to a `field` in the `data` returned
+by an earlier `task_id`. For example, bind `destination` to the `address`
+returned by a calendar step. A step with a `condition` runs only when its
+referenced field equals the configured value. A skipped source also skips its
+dependent steps. A required field missing from an executed step stops the
+plan with an error. Steps run sequentially. A `domain="reply"` step renders
+an English response with `$name` placeholders filled from its bound inputs.
 
 If `state.get("__interrupt__")` is present, show the `message` in the first
 interrupt's `.value`. Resume with `await graph.ainvoke(Command(resume=answer),
@@ -68,3 +75,8 @@ the app and process one invocation at a time per thread. After a restart,
 open the same database and reuse the same `thread_id` to continue a
 conversation. For tests, `build_orchestrator()` can still use an in-memory
 checkpointer.
+
+The planner includes recent history up to a target of 4,096 estimated input
+tokens, including the system prompt. It always keeps the active request and
+its clarification messages together, even if that request exceeds the target.
+The full conversation remains available in SQLite.
