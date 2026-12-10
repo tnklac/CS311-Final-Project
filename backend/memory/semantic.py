@@ -6,13 +6,27 @@ from pathlib import Path
 from aiosqlite import Connection, connect
 
 
-PLACE_NAME = r"[\w][\w' -]*?"
-SAVE_PLACE = re.compile(
-    rf"(?:remember that my (?P<save>{PLACE_NAME}) is at|"
-    rf"update my (?P<update>{PLACE_NAME}) address to) (?P<address>[^\r\n?]+?)\.?",
-    re.IGNORECASE,
+NAME = r"[\w][\w' -]*?"
+COMMANDS = (
+    (
+        "place", "address",
+        rf"(?:remember that my (?P<name>{NAME}) is at|"
+        rf"update my (?P<update>{NAME}) address to) (?P<value>[^\r\n?]+?)",
+        rf"forget my (?P<name>{NAME}) address",
+    ),
+    (
+        "device_alias", "device alias",
+        rf"(?:remember device alias|update device alias) (?P<name>{NAME}) "
+        r"(?:as|to) (?P<value>[a-z0-9_]+\.[a-z0-9_]+)",
+        rf"forget device alias (?P<name>{NAME})",
+    ),
+    (
+        "contact", "contact",
+        rf"(?:remember contact|update contact) (?P<name>{NAME}) "
+        r"(?:as|to) (?P<value>[\w.!#$%&'*+/=?^\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+)",
+        rf"forget contact (?P<name>{NAME})",
+    ),
 )
-FORGET_PLACE = re.compile(rf"forget my (?P<name>{PLACE_NAME}) address\.?", re.IGNORECASE)
 
 
 def normalize_name(name: str) -> str:
@@ -23,42 +37,45 @@ class SemanticMemory:
     def __init__(self, connection: Connection):
         self.connection = connection
 
-    async def apply_place_command(self, text: str) -> str | None:
+    async def apply_command(self, text: str) -> str | None:
         command = text.strip()
-        if match := SAVE_PLACE.fullmatch(command):
-            key = normalize_name(match["save"] or match["update"])
-            value = match["address"].strip()
-            if not value or value == ".":
-                return "What address would you like to save? Please include it in the command."
-            async with self.connection.execute(
-                """INSERT INTO semantic_memories (kind, key, value)
-                   VALUES ('place', ?, ?)
-                   ON CONFLICT (kind, key) DO UPDATE
-                   SET value = excluded.value, updated_at = CURRENT_TIMESTAMP""",
-                (key, value),
-            ):
-                return f"Saved {key} at {value}."
+        for kind, label, save, forget in COMMANDS:
+            if match := re.fullmatch(rf"{save}\.?", command, re.IGNORECASE):
+                key = normalize_name(match["name"] or match["update"])
+                value = match["value"].strip()
+                if not value or value == ".":
+                    return "What address would you like to save? Please include it in the command."
+                async with self.connection.execute(
+                    """INSERT INTO semantic_memories (kind, key, value) VALUES (?, ?, ?)
+                       ON CONFLICT (kind, key) DO UPDATE
+                       SET value = excluded.value, updated_at = CURRENT_TIMESTAMP""",
+                    (kind, key, value),
+                ):
+                    if kind == "place":
+                        return f"Saved {key} at {value}."
+                    return f"Saved {label} {key} as {value}."
 
-        if match := FORGET_PLACE.fullmatch(command):
-            key = normalize_name(match["name"])
-            async with self.connection.execute(
-                "DELETE FROM semantic_memories WHERE kind = 'place' AND key = ?", (key,)
-            ) as cursor:
-                if cursor.rowcount == 0:
-                    return f"There is no saved address for {key}."
-            return f"Removed the saved address for {key}."
+            if match := re.fullmatch(rf"{forget}\.?", command, re.IGNORECASE):
+                key = normalize_name(match["name"])
+                async with self.connection.execute(
+                    "DELETE FROM semantic_memories WHERE kind = ? AND key = ?", (kind, key)
+                ) as cursor:
+                    if cursor.rowcount == 0:
+                        return f"There is no saved {label} for {key}."
+                return f"Removed the saved {label} for {key}."
 
         return None
 
-    async def find_places(self, text: str) -> dict[str, str]:
+    async def find_facts(self, text: str) -> dict[str, dict[str, str]]:
         query = normalize_name(text)
         rows = await self.connection.execute_fetchall(
-            "SELECT key, value FROM semantic_memories WHERE kind = 'place' ORDER BY key"
+            "SELECT kind, key, value FROM semantic_memories ORDER BY kind, key"
         )
-        return {
-            key: value for key, value in rows
-            if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", query)
-        }
+        facts: dict[str, dict[str, str]] = {}
+        for kind, key, value in rows:
+            if re.search(rf"(?<!\w){re.escape(key)}(?!\w)", query):
+                facts.setdefault(kind, {})[key] = value
+        return facts
 
 
 @asynccontextmanager

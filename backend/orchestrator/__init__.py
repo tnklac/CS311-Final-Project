@@ -181,7 +181,7 @@ def build_orchestrator(
             "next_task_index": 0,
             "task_result_indices": {},
         }
-        saved_places = None
+        saved_facts = None
         if semantic_memory is not None:
             active_request = messages[request_start:]
             user_texts = [
@@ -189,13 +189,13 @@ def build_orchestrator(
                 if isinstance(message, HumanMessage) and isinstance(message.content, str)
             ]
             if len(active_request) == len(user_texts) == 1:
-                reply = await semantic_memory.apply_place_command(user_texts[0])
+                reply = await semantic_memory.apply_command(user_texts[0])
                 if reply is not None:
                     update["messages"] = [AIMessage(content=reply)]
                     return Command(update=update, goto=END)
-            saved_places = await semantic_memory.find_places("\n".join(user_texts))
+            saved_facts = await semantic_memory.find_facts("\n".join(user_texts))
 
-        context = build_planner_context(PLANNER_PROMPT, messages, request_start, saved_places)
+        context = build_planner_context(PLANNER_PROMPT, messages, request_start, saved_facts)
         decision: Plan = await planner.ainvoke(context)
         if decision.kind == "clarification":
             update["question"] = decision.message

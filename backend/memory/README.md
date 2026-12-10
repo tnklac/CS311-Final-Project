@@ -29,11 +29,17 @@ Memory dùng schema SQLite có sẵn của `AsyncSqliteSaver` trong LangGraph. T
 
 [Mã mở SQLite](./sqlite.py) · [Mã chọn ngữ cảnh](./context.py) · [Kiểm thử khôi phục hội thoại](../orchestrator/test_memory.py)
 
-## Semantic memory cho địa điểm
+## Semantic memory
 
-Địa điểm đã lưu dùng chung giữa các phiên chat của một người dùng. Bảng `semantic_memories` nằm trong cùng file SQLite với checkpoint. Khóa chính là `(kind, key)`, trong đó `kind` hiện là `place` và `key` là tên địa điểm đã chuẩn hóa. `value` lưu địa chỉ, còn `updated_at` lưu thời điểm ghi gần nhất.
+Dữ liệu semantic dùng chung giữa các phiên chat của một người dùng. Bảng `semantic_memories` nằm trong cùng file SQLite với checkpoint. Khóa chính là `(kind, key)`, trong đó `key` là tên đã chuẩn hóa và `updated_at` là thời điểm ghi gần nhất.
 
-Gửi mỗi lệnh quản lý địa điểm trong một tin nhắn riêng.
+| `kind` | `value` |
+| --- | --- |
+| `place` | Địa chỉ, ví dụ `12 Main Street`. |
+| `device_alias` | Entity ID của Home Assistant, ví dụ `light.reading_lamp`. |
+| `contact` | Email liên hệ, ví dụ `alice@example.com`. |
+
+Gửi mỗi lệnh quản lý bộ nhớ trong một tin nhắn riêng.
 
 | Lệnh | Kết quả |
 | --- | --- |
@@ -41,8 +47,14 @@ Gửi mỗi lệnh quản lý địa điểm trong một tin nhắn riêng.
 | `Update my office address to 34 Oak Street.` | Lưu địa chỉ mới vào cùng bản ghi. |
 | `Forget my office address.` | Xóa địa chỉ khỏi bảng semantic. Tin nhắn cũ vẫn thuộc lịch sử hội thoại. |
 | `Find rides to my office.` | Đưa địa chỉ đã lưu vào ngữ cảnh của planner. |
+| `Remember device alias reading lamp as light.reading_lamp.` | Lưu bí danh cho thiết bị Home Assistant. |
+| `Update device alias reading lamp to light.floor_lamp.` | Đổi entity ID của bí danh. |
+| `Forget device alias reading lamp.` | Xóa bí danh thiết bị. |
+| `Remember contact Alice as alice@example.com.` | Lưu email liên hệ. |
+| `Update contact Alice to alice.new@example.com.` | Đổi email của Alice. |
+| `Forget contact Alice.` | Xóa liên hệ. |
 
-`plan()` đối chiếu tên địa điểm với nội dung do người dùng nhập trong yêu cầu hiện tại. Địa chỉ được chỉ định cho riêng yêu cầu đó ưu tiên hơn địa chỉ đã lưu. Nếu cần địa chỉ mà dữ liệu hiện tại không đủ, planner hỏi qua `clarify()`. Các địa điểm đưa vào ngữ cảnh được tính trong ngân sách token của planner. [Mã semantic memory](./semantic.py)
+`plan()` đối chiếu tên trong yêu cầu hiện tại với dữ liệu đã lưu. Ví dụ, “Turn off the reading lamp” có thể dùng entity ID đã lưu, còn “Invite Alice to my next meeting” có thể dùng email đã lưu. Giá trị được chỉ định trong yêu cầu hiện tại được ưu tiên. Nếu dữ liệu cần thiết còn thiếu hoặc mơ hồ, planner hỏi qua `clarify()`. Các bản ghi đưa vào ngữ cảnh được tính trong ngân sách token của planner. [Mã semantic memory](./semantic.py)
 
 ## Schema đề xuất tách bảng messages
 
