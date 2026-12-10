@@ -6,14 +6,11 @@ Memory cho phép xem lại những gì đã diễn ra trong cuộc hội thoại
 
 `open_orchestrator()` gọi `open_conversation_history()` để mở `AsyncSqliteSaver`. File mặc định là `data/assistant.sqlite3`. Với mỗi lượt mới hoặc `Command(resume=...)`, LangGraph đọc checkpoint theo `thread_id` và chuyển state đã nạp cho node cần chạy. Sau khi ứng dụng khởi động lại, mở lại cùng file và dùng đúng `thread_id` để truy xuất hoặc tiếp tục cuộc chat.
 
-### Schema do LangGraph quản lý
+### Schema SQLite
 
-| Bảng | Khóa chính | Các trường còn lại và vai trò |
-| --- | --- | --- |
-| `checkpoints` | `(thread_id, checkpoint_ns, checkpoint_id)` | `parent_checkpoint_id` liên kết checkpoint trước đó. `type`, `checkpoint` và `metadata` chứa kiểu tuần tự hóa, snapshot và metadata. |
-| `writes` | `(thread_id, checkpoint_ns, checkpoint_id, task_id, idx)` | `task_path`, `channel`, `type` và `value` ghi cập nhật của từng tác vụ LangGraph trong checkpoint tương ứng. |
+Memory dùng schema SQLite có sẵn của `AsyncSqliteSaver` trong LangGraph. Thư viện tự tạo và quản lý các bảng `checkpoints` và `writes`.
 
-Ứng dụng thao tác qua checkpointer. Bên trong state được tuần tự hóa, các trường nghiệp vụ sau có ý nghĩa:
+### Dữ liệu trong checkpoint
 
 | Trường | Dữ liệu được lưu |
 | --- | --- |
