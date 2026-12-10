@@ -55,6 +55,51 @@ class MemoryTests(IsolatedAsyncioTestCase):
             other = await graph.aget_state(other_config)
             self.assertEqual(other.values, {})
 
+    async def test_saved_place_is_available_in_another_thread_after_reopening(self):
+        original = {"configurable": {"thread_id": "save-place"}}
+        other = {"configurable": {"thread_id": "use-place"}}
+        save = "Remember that my Office is at 12 Main Street."
+        async with self.graph_with() as graph:
+            state = await graph.ainvoke({"messages": [("user", save)]}, original)
+            self.assertEqual(state["messages"][-1].content, "Saved office at 12 Main Street.")
+
+        ride = Task(domain="uber", access="read", instruction="Find rides to 12 Main Street.")
+        async with self.graph_with(
+            Plan(kind="tasks", tasks=[ride]), Plan(kind="reply", message="Here is your calendar.")
+        ) as graph:
+            await graph.ainvoke({"messages": [("user", "Find rides to my OFFICE.")]}, other)
+            await graph.ainvoke({"messages": [("user", "Show my calendar.")]}, other)
+
+        self.assertIn('Saved places (JSON): {"office": "12 Main Street"}',
+                      self.planner_inputs[0][0].content)
+        self.assertNotIn("Saved places (JSON):", self.planner_inputs[1][0].content)
+        self.assertEqual(self.calls, [ride.instruction])
+
+    async def test_place_updates_and_forgetting_do_not_reuse_the_old_address(self):
+        config = {"configurable": {"thread_id": "update-place"}}
+        ride = Task(domain="uber", access="read", instruction="Find rides to 50 Pine Street.")
+        reply = Plan(kind="reply", message="Your office is at 34 Oak Street.")
+        clarification = Plan(kind="clarification", message="What is your office address?")
+        async with self.graph_with(Plan(kind="tasks", tasks=[ride]), reply, clarification) as graph:
+            async def send(text):
+                return await graph.ainvoke({"messages": [("user", text)]}, config)
+
+            await send("Remember that my office is at 12 Main Street")
+            await send("Update my Office address to 34 Oak Street.")
+            await send("Find rides to my office. Use 50 Pine Street for this trip.")
+            await send("What is my office address?")
+            removed = await send("Forget my office address.")
+            self.assertEqual(removed["messages"][-1].content, "Removed the saved address for office.")
+            state = await send("Find rides to my office.")
+
+        ride_context, lookup_context, forgotten_context = self.planner_inputs
+        for context in (ride_context, lookup_context):
+            self.assertIn('Saved places (JSON): {"office": "34 Oak Street"}', context[0].content)
+        self.assertIn("50 Pine Street", ride_context[-1].content)
+        self.assertNotIn("Saved places (JSON):", forgotten_context[0].content)
+        self.assertEqual(state["__interrupt__"][0].value["message"], clarification.message)
+        self.assertEqual(self.calls, [ride.instruction])
+
     async def test_long_history_keeps_active_request_across_clarifications(self):
         config = {"configurable": {"thread_id": "rides"}}
         old_request = "Show the archived timetable."

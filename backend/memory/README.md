@@ -1,4 +1,4 @@
-# Episodic memory và schema SQLite
+# Episodic memory và semantic memory
 
 Memory cho phép xem lại những gì đã diễn ra trong cuộc hội thoại và tiếp tục công việc đang chờ làm rõ. `thread_id` xác định cuộc chat. Trong một cuộc chat, mốc của lệnh gốc giúp gom lệnh và các câu trả lời làm rõ vào cùng một yêu cầu.
 
@@ -28,6 +28,21 @@ Memory dùng schema SQLite có sẵn của `AsyncSqliteSaver` trong LangGraph. T
 4. Có thể đọc toàn bộ transcript qua `graph.aget_state(config)`. Việc chọn ngữ cảnh chỉ giảm dữ liệu gửi cho Gemini. LangGraph vẫn nạp toàn bộ danh sách tin nhắn từ checkpoint.
 
 [Mã mở SQLite](./sqlite.py) · [Mã chọn ngữ cảnh](./context.py) · [Kiểm thử khôi phục hội thoại](../orchestrator/test_memory.py)
+
+## Semantic memory cho địa điểm
+
+Địa điểm đã lưu dùng chung giữa các phiên chat của một người dùng. Bảng `semantic_memories` nằm trong cùng file SQLite với checkpoint. Khóa chính là `(kind, key)`, trong đó `kind` hiện là `place` và `key` là tên địa điểm đã chuẩn hóa. `value` lưu địa chỉ, còn `updated_at` lưu thời điểm ghi gần nhất.
+
+Gửi mỗi lệnh quản lý địa điểm trong một tin nhắn riêng.
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `Remember that my office is at 12 Main Street.` | Lưu địa chỉ với tên `office`. |
+| `Update my office address to 34 Oak Street.` | Lưu địa chỉ mới vào cùng bản ghi. |
+| `Forget my office address.` | Xóa địa chỉ khỏi bảng semantic. Tin nhắn cũ vẫn thuộc lịch sử hội thoại. |
+| `Find rides to my office.` | Đưa địa chỉ đã lưu vào ngữ cảnh của planner. |
+
+`plan()` đối chiếu tên địa điểm với nội dung do người dùng nhập trong yêu cầu hiện tại. Địa chỉ được chỉ định cho riêng yêu cầu đó ưu tiên hơn địa chỉ đã lưu. Nếu cần địa chỉ mà dữ liệu hiện tại không đủ, planner hỏi qua `clarify()`. Các địa điểm đưa vào ngữ cảnh được tính trong ngân sách token của planner. [Mã semantic memory](./semantic.py)
 
 ## Schema đề xuất tách bảng messages
 

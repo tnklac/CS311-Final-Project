@@ -15,6 +15,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, JsonValue, PrivateAttr, model_validator
 
 from backend.memory.context import build_planner_context
+from backend.memory.semantic import SemanticMemory, open_semantic_memory
 from backend.memory.sqlite import open_conversation_history
 
 
@@ -160,6 +161,7 @@ def build_orchestrator(
     google: DomainAgent,
     uber: DomainAgent,
     checkpointer: BaseCheckpointSaver | None = None,
+    semantic_memory: SemanticMemory | None = None,
 ) -> CompiledStateGraph:
     agents = {"home": home, "google": google, "uber": uber}
 
@@ -170,10 +172,8 @@ def build_orchestrator(
         Literal["clarify", "execute", "__end__"]
     ]:
         # Older checkpoints can resume a clarification without a saved request boundary.
-        context = build_planner_context(
-            PLANNER_PROMPT, state["messages"], state.get("request_start_index", 0)
-        )
-        decision: Plan = await planner.ainvoke(context)
+        messages = state["messages"]
+        request_start = state.get("request_start_index", 0)
         update: dict[str, object] = {
             "tasks": [],
             "results": [],
@@ -181,6 +181,22 @@ def build_orchestrator(
             "next_task_index": 0,
             "task_result_indices": {},
         }
+        saved_places = None
+        if semantic_memory is not None:
+            active_request = messages[request_start:]
+            user_texts = [
+                message.content for message in active_request
+                if isinstance(message, HumanMessage) and isinstance(message.content, str)
+            ]
+            if len(active_request) == len(user_texts) == 1:
+                reply = await semantic_memory.apply_place_command(user_texts[0])
+                if reply is not None:
+                    update["messages"] = [AIMessage(content=reply)]
+                    return Command(update=update, goto=END)
+            saved_places = await semantic_memory.find_places("\n".join(user_texts))
+
+        context = build_planner_context(PLANNER_PROMPT, messages, request_start, saved_places)
+        decision: Plan = await planner.ainvoke(context)
         if decision.kind == "clarification":
             update["question"] = decision.message
             return Command(update=update, goto="clarify")
@@ -309,11 +325,15 @@ async def open_orchestrator(
     uber: DomainAgent,
     database_path: str | Path = "data/assistant.sqlite3",
 ) -> AsyncIterator[CompiledStateGraph]:
-    async with open_conversation_history(database_path) as checkpointer:
+    async with (
+        open_conversation_history(database_path) as checkpointer,
+        open_semantic_memory(database_path) as semantic_memory,
+    ):
         yield build_orchestrator(
             planner=planner,
             home=home,
             google=google,
             uber=uber,
             checkpointer=checkpointer,
+            semantic_memory=semantic_memory,
         )

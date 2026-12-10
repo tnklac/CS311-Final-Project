@@ -280,6 +280,7 @@ name = "do-an"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiosqlite" },
     { name = "langchain-core" },
     { name = "langchain-google-genai" },
     { name = "langgraph" },
@@ -289,6 +290,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiosqlite", specifier = ">=0.20,<1" },
     { name = "langchain-core", specifier = ">=1.2,<2" },
     { name = "langchain-google-genai", specifier = ">=4,<5" },
     { name = "langgraph", specifier = ">=1,<2" },
